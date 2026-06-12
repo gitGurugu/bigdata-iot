@@ -1,0 +1,169 @@
+services:
+  # ========== Spark Standalone Cluster ==========
+  spark-master:
+    image: apache/spark:3.5.3
+    hostname: spark-master
+    container_name: spark-master
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    environment:
+      - SPARK_MASTER_HOST=spark-master
+      - SPARK_MASTER_PORT=7077
+      - SPARK_MASTER_WEBUI_PORT=8080
+    ports:
+      - "8080:8080"
+      - "7077:7077"
+    volumes:
+      - ./data:/opt/spark/data
+      - ./preprocessing:/opt/spark/preprocessing
+      - ./analysis:/opt/spark/analysis
+      - ./performance_tuning:/opt/spark/performance_tuning
+      - ./config:/opt/spark/config
+      - ./main.py:/opt/spark/main.py
+    networks:
+      - iot-network
+
+  spark-worker-1:
+    image: apache/spark:3.5.3
+    hostname: spark-worker-1
+    container_name: spark-worker-1
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    environment:
+      - SPARK_WORKER_CORES=2
+      - SPARK_WORKER_MEMORY=4g
+      - SPARK_WORKER_WEBUI_PORT=8081
+    ports:
+      - "8081:8081"
+    depends_on:
+      - spark-master
+    networks:
+      - iot-network
+
+  spark-worker-2:
+    image: apache/spark:3.5.3
+    hostname: spark-worker-2
+    container_name: spark-worker-2
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    environment:
+      - SPARK_WORKER_CORES=2
+      - SPARK_WORKER_MEMORY=4g
+      - SPARK_WORKER_WEBUI_PORT=8082
+    ports:
+      - "8082:8081"
+    depends_on:
+      - spark-master
+    networks:
+      - iot-network
+
+  # ========== PySpark 提交节点（执行 main.py）==========
+  spark-submit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    hostname: spark-submit
+    container_name: spark-submit
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        echo "Waiting for input data: /opt/spark/data/manufacturing_6G_dataset.csv"
+        while [ ! -f /opt/spark/data/manufacturing_6G_dataset.csv ]; do
+          sleep 2
+        done
+        echo "Starting full IoT experiment..."
+        /opt/spark/bin/spark-submit /opt/spark/main.py --step all --input data/manufacturing_6G_dataset.csv
+    environment:
+      - SPARK_MASTER=spark://spark-master:7077
+    volumes:
+      - ./data:/opt/spark/data
+      - ./preprocessing:/opt/spark/preprocessing
+      - ./analysis:/opt/spark/analysis
+      - ./performance_tuning:/opt/spark/performance_tuning
+      - ./config:/opt/spark/config
+      - ./visualization:/opt/spark/visualization
+      - ./storage:/opt/spark/storage
+      - ./llm_assist:/opt/spark/llm_assist
+      - ./charts:/opt/spark/charts
+      - ./report:/opt/spark/report
+      - ./main.py:/opt/spark/main.py
+      - ./run_experiments.py:/opt/spark/run_experiments.py
+    depends_on:
+      - spark-master
+      - spark-worker-1
+      - spark-worker-2
+      - namenode
+      - datanode
+      - mongodb
+      - hbase
+    networks:
+      - iot-network
+
+  # ========== HDFS（使用 bde2020 预配置镜像）==========
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    hostname: namenode
+    container_name: namenode
+    environment:
+      - CLUSTER_NAME=iot-cluster
+      - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
+      - HDFS_CONF_dfs_replication=1
+      - HDFS_CONF_dfs_permissions_enabled=false
+    ports:
+      - "9870:9870"
+      - "9000:9000"
+    volumes:
+      - hdfs-namenode:/hadoop/dfs/name
+    networks:
+      - iot-network
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    hostname: datanode
+    container_name: datanode
+    environment:
+      - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
+      - HDFS_CONF_dfs_replication=1
+      - HDFS_CONF_dfs_permissions_enabled=false
+    ports:
+      - "9864:9864"
+    volumes:
+      - hdfs-datanode:/hadoop/dfs/data
+    depends_on:
+      - namenode
+    networks:
+      - iot-network
+
+  # ========== MongoDB ==========
+  mongodb:
+    image: mongo:7.0
+    hostname: mongodb
+    container_name: mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb-data:/data/db
+    networks:
+      - iot-network
+
+  # ========== HBase ==========
+  hbase:
+    image: nerdammer/hbase:latest
+    hostname: hbase
+    container_name: hbase
+    ports:
+      - "2181:2181"     # ZooKeeper
+      - "60000:60000"   # HBase Master
+      - "60010:60010"   # HBase Master Web UI
+      - "60020:60020"   # Region Server
+      - "60030:60030"   # Region Server Web UI
+    networks:
+      - iot-network
+
+volumes:
+  hdfs-namenode:
+  hdfs-datanode:
+  mongodb-data:
+
+networks:
+  iot-network:
+    driver: bridge
